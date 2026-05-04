@@ -1,0 +1,86 @@
+version: "3.9"
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: ccs_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ccs
+      POSTGRES_PASSWORD: ccs_password
+      POSTGRES_DB: ccs
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./db/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+      - ./db/seed.sql:/docker-entrypoint-initdb.d/02-seed.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ccs -d ccs"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: ccs_redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  api:
+    build: .
+    container_name: ccs_api
+    restart: unless-stopped
+    command: ["node", "src/index.js"]
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      DATABASE_URL: postgres://ccs:ccs_password@postgres:5432/ccs
+      REDIS_URL: redis://redis:6379
+      LOG_LEVEL: info
+      SIGNALS_STREAM: signals:incoming
+      DLQ_STREAM: signals:dlq
+    ports:
+      - "3000:3000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  worker:
+    build: .
+    container_name: ccs_worker
+    restart: unless-stopped
+    command: ["node", "src/worker.js"]
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgres://ccs:ccs_password@postgres:5432/ccs
+      REDIS_URL: redis://redis:6379
+      LOG_LEVEL: info
+      SIGNALS_STREAM: signals:incoming
+      DLQ_STREAM: signals:dlq
+      WORKER_CONSUMER_GROUP: ccs-workers
+      WORKER_CONCURRENCY: "16"
+      WORKER_BLOCK_MS: "1000"
+      WORKER_BATCH_SIZE: "32"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      api:
+        condition: service_started
+
+volumes:
+  postgres_data:
+  redis_data:

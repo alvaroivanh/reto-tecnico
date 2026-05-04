@@ -1,0 +1,446 @@
+openapi: 3.0.3
+info:
+  title: CCS Platform API
+  description: |
+    API de la **Compañía Colombiana de Seguimiento de Vehículos**.
+    Recibe señales en tiempo real desde sensores y dispositivos móviles, evalúa
+    reglas declarativas configuradas por el propietario y dispara acciones
+    automáticas (notificaciones, alertas, llamadas a autoridades) en menos de
+    2 segundos para señales de emergencia.
+  version: 1.0.0
+  contact:
+    name: CCS Engineering
+servers:
+  - url: http://localhost:3000
+    description: Local docker-compose
+
+tags:
+  - name: health
+  - name: vehicles
+  - name: rules
+  - name: signals
+  - name: actions
+
+paths:
+  /health:
+    get:
+      tags: [health]
+      summary: Health check básico
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: ok }
+                  service: { type: string, example: ccs }
+                  time:    { type: string, format: date-time }
+
+  /health/ready:
+    get:
+      tags: [health]
+      summary: Readiness check (DB + Redis)
+      responses:
+        '200': { description: ready }
+        '503': { description: not ready }
+
+  /vehicles:
+    post:
+      tags: [vehicles]
+      summary: Registrar un vehículo
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateVehicleRequest' }
+            examples:
+              conOwnerInline:
+                value:
+                  owner:
+                    name: "Logística Andina S.A.S."
+                    email: "ops@andina.co"
+                    phone: "+57-3001112233"
+                  plate: "ABC123"
+                  type: "TRUCK"
+                  brand: "Kenworth"
+                  model: "T800"
+                  year: 2022
+                  device:
+                    deviceUid: "CCS-DEV-9001"
+                    model: "Teltonika FMB920"
+              conOwnerExistente:
+                value:
+                  ownerId: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+                  plate: "XYZ-009"
+                  type: "MOTORCYCLE"
+      responses:
+        '201':
+          description: Vehículo creado
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Vehicle' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+
+  /vehicles/{id}:
+    get:
+      tags: [vehicles]
+      summary: Obtener un vehículo
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Vehicle' }
+        '404': { description: No encontrado }
+
+  /vehicles/{id}/events:
+    get:
+      tags: [vehicles]
+      summary: Listar eventos detectados para un vehículo
+      parameters:
+        - { name: id,    in: path,  required: true, schema: { type: string, format: uuid } }
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 500, default: 50 } }
+      responses:
+        '200':
+          description: Eventos
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  count: { type: integer }
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/Event' }
+
+  /rules:
+    post:
+      tags: [rules]
+      summary: Crear una regla con sus acciones asociadas
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateRuleRequest' }
+            example:
+              ownerId: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+              vehicleId: "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
+              name: "Botón de pánico activado"
+              description: "Notifica al propietario y alerta autoridades"
+              signalType: "PANIC_BUTTON"
+              condition: { operator: "eq", field: "pressed", value: true }
+              severity: "CRITICAL"
+              priority: 1
+              actions:
+                - actionId: "11111111-1111-1111-1111-111111111111"
+                  params: { message: "Pánico activado" }
+                - actionId: "22222222-2222-2222-2222-222222222222"
+                  params: { agency: "Policía Nacional" }
+      responses:
+        '201':
+          description: Regla creada
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Rule' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+
+  /rules/{id}:
+    get:
+      tags: [rules]
+      summary: Obtener una regla
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Rule' }
+        '404': { description: No encontrado }
+
+  /signals:
+    post:
+      tags: [signals]
+      summary: Ingestar una señal en tiempo real
+      description: |
+        Endpoint hot-path. La API publica la señal en Redis Stream y retorna
+        202 inmediatamente. El procesamiento (evaluación de reglas, generación
+        de eventos y ejecución de acciones) ocurre asincrónicamente en el
+        worker.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/IngestSignalRequest' }
+            examples:
+              panic:
+                value:
+                  vehicleId: "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
+                  type: "PANIC_BUTTON"
+                  payload: { pressed: true, source: "mobile_app" }
+              gps:
+                value:
+                  vehicleId: "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
+                  type: "GPS"
+                  payload: { lat: 4.711, lng: -74.0721 }
+      responses:
+        '202':
+          description: Señal aceptada, encolada para procesamiento
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  accepted: { type: boolean, example: true }
+                  streamId: { type: string,  example: "1700000000000-0" }
+                  traceId:  { type: string }
+        '400': { $ref: '#/components/responses/ValidationError' }
+    get:
+      tags: [signals]
+      summary: Listar señales históricas
+      parameters:
+        - { name: vehicleId, in: query, schema: { type: string, format: uuid } }
+        - { name: type,      in: query, schema: { $ref: '#/components/schemas/SignalType' } }
+        - { name: limit,     in: query, schema: { type: integer, minimum: 1, maximum: 500, default: 50 } }
+      responses:
+        '200':
+          description: Lista de señales
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  count: { type: integer }
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/Signal' }
+
+  /actions:
+    get:
+      tags: [actions]
+      summary: Listar el catálogo de acciones disponibles
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  count: { type: integer }
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/Action' }
+
+  /actions/executions:
+    get:
+      tags: [actions]
+      summary: Listar ejecuciones de acciones
+      parameters:
+        - { name: status,  in: query, schema: { $ref: '#/components/schemas/ExecutionStatus' } }
+        - { name: eventId, in: query, schema: { type: string, format: uuid } }
+        - { name: limit,   in: query, schema: { type: integer, minimum: 1, maximum: 500, default: 50 } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  count: { type: integer }
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/ActionExecution' }
+
+components:
+  responses:
+    ValidationError:
+      description: Datos inválidos
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              error:   { type: string, example: validation_failed }
+              details:
+                type: array
+                items: { type: string }
+
+  schemas:
+    SignalType:
+      type: string
+      enum:
+        - GPS
+        - SPEED
+        - HEADING
+        - CARGO_STATE
+        - CARGO_TEMPERATURE
+        - PLANNED_STOP
+        - UNPLANNED_STOP
+        - ACCIDENT
+        - PANIC_BUTTON
+        - MOBILE_APP_EMERGENCY
+
+    VehicleType:
+      type: string
+      enum: [TRUCK, PUBLIC, PRIVATE, MOTORCYCLE]
+
+    Severity:
+      type: string
+      enum: [INFO, WARNING, CRITICAL]
+
+    ExecutionStatus:
+      type: string
+      enum: [PENDING, RUNNING, SUCCESS, FAILED, DEAD_LETTER]
+
+    Owner:
+      type: object
+      required: [name, email]
+      properties:
+        name:  { type: string }
+        email: { type: string, format: email }
+        phone: { type: string }
+
+    Vehicle:
+      type: object
+      properties:
+        id:        { type: string, format: uuid }
+        owner_id:  { type: string, format: uuid }
+        plate:     { type: string }
+        type:      { $ref: '#/components/schemas/VehicleType' }
+        brand:     { type: string }
+        model:     { type: string }
+        year:      { type: integer }
+        created_at: { type: string, format: date-time }
+
+    CreateVehicleRequest:
+      type: object
+      required: [plate, type]
+      properties:
+        ownerId: { type: string, format: uuid }
+        owner:   { $ref: '#/components/schemas/Owner' }
+        plate:   { type: string, minLength: 3, maxLength: 20 }
+        type:    { $ref: '#/components/schemas/VehicleType' }
+        brand:   { type: string }
+        model:   { type: string }
+        year:    { type: integer, minimum: 1950, maximum: 2100 }
+        device:
+          type: object
+          required: [deviceUid]
+          properties:
+            deviceUid: { type: string }
+            model:     { type: string }
+            status:    { type: string, enum: [ACTIVE, INACTIVE, FAULTY] }
+
+    Condition:
+      type: object
+      required: [operator]
+      properties:
+        operator:
+          type: string
+          enum: [eq, neq, gt, gte, lt, lte, in, nin, exists, and, or, not]
+        field: { type: string, description: "dot-notation path en payload" }
+        value: { description: "valor a comparar" }
+        conditions:
+          type: array
+          items: { $ref: '#/components/schemas/Condition' }
+        condition: { $ref: '#/components/schemas/Condition' }
+
+    CreateRuleRequest:
+      type: object
+      required: [ownerId, name, signalType]
+      properties:
+        ownerId:     { type: string, format: uuid }
+        vehicleId:   { type: string, format: uuid, nullable: true }
+        name:        { type: string }
+        description: { type: string }
+        signalType:  { $ref: '#/components/schemas/SignalType' }
+        condition:   { $ref: '#/components/schemas/Condition' }
+        severity:    { $ref: '#/components/schemas/Severity' }
+        priority:    { type: integer, minimum: 1, maximum: 1000, default: 100 }
+        enabled:     { type: boolean, default: true }
+        actions:
+          type: array
+          items:
+            type: object
+            required: [actionId]
+            properties:
+              actionId: { type: string, format: uuid }
+              params:   { type: object, additionalProperties: true }
+
+    Rule:
+      type: object
+      properties:
+        id:          { type: string, format: uuid }
+        owner_id:    { type: string, format: uuid }
+        vehicle_id:  { type: string, format: uuid, nullable: true }
+        name:        { type: string }
+        signal_type: { $ref: '#/components/schemas/SignalType' }
+        condition:   { type: object }
+        severity:    { $ref: '#/components/schemas/Severity' }
+        priority:    { type: integer }
+        enabled:     { type: boolean }
+
+    IngestSignalRequest:
+      type: object
+      required: [vehicleId, type]
+      properties:
+        vehicleId:  { type: string, format: uuid }
+        deviceId:   { type: string, format: uuid, nullable: true }
+        type:       { $ref: '#/components/schemas/SignalType' }
+        payload:    { type: object, additionalProperties: true }
+        recordedAt: { type: string, format: date-time }
+        traceId:    { type: string }
+
+    Signal:
+      type: object
+      properties:
+        id:          { type: integer }
+        vehicle_id:  { type: string, format: uuid }
+        device_id:   { type: string, format: uuid, nullable: true }
+        type:        { $ref: '#/components/schemas/SignalType' }
+        payload:     { type: object }
+        recorded_at: { type: string, format: date-time }
+        received_at: { type: string, format: date-time }
+
+    Event:
+      type: object
+      properties:
+        id:          { type: string, format: uuid }
+        signal_id:   { type: integer }
+        vehicle_id:  { type: string, format: uuid }
+        rule_id:     { type: string, format: uuid }
+        rule_name:   { type: string }
+        severity:    { $ref: '#/components/schemas/Severity' }
+        description: { type: string }
+        occurred_at: { type: string, format: date-time }
+
+    Action:
+      type: object
+      properties:
+        id:    { type: string, format: uuid }
+        code:  { type: string }
+        name:  { type: string }
+        type:  { type: string, enum: [NOTIFY_OWNER, ALERT_AUTHORITIES, CALL_EMERGENCY, SEND_SMS, SEND_EMAIL, WEBHOOK] }
+        config: { type: object }
+
+    ActionExecution:
+      type: object
+      properties:
+        id:           { type: string, format: uuid }
+        event_id:     { type: string, format: uuid }
+        action_id:    { type: string, format: uuid }
+        action_code:  { type: string }
+        action_type:  { type: string }
+        status:       { $ref: '#/components/schemas/ExecutionStatus' }
+        attempts:     { type: integer }
+        started_at:   { type: string, format: date-time }
+        completed_at: { type: string, format: date-time }
+        duration_ms:  { type: integer }
+        response:     { type: object }
+        error:        { type: string }

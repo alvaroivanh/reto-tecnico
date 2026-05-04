@@ -1,0 +1,61 @@
+{
+  "name": "ccs-platform",
+  "version": "1.0.0",
+  "description": "Compañía Colombiana de Seguimiento de Vehículos - Event-driven vehicle telemetry platform",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js",
+    "start:api": "node src/index.js",
+    "start:worker": "node src/worker.js",
+    "migrate": "node src/db/migrate.js",
+    "simulate": "node src/simulate.js",
+    "test": "jest --runInBand --detectOpenHandles --forceExit",
+    "test:coverage": "jest --runInBand --detectOpenHandles --forceExit --coverage",
+    "test:unit": "jest --runInBand --testPathPattern=tests/unit",
+    "lint": "echo 'lint placeholder'"
+  },
+  "dependencies": {
+    "express": "^4.19.2",
+    "ioredis": "^5.4.1",
+    "joi": "^17.13.3",
+    "pg": "^8.11.5",
+    "pino": "^9.2.0",
+    "pino-pretty": "^11.2.1",
+    "swagger-ui-express": "^5.0.1",
+    "uuid": "^9.0.1",
+    "yamljs": "^0.3.0"
+  },
+  "devDependencies": {
+    "jest": "^29.7.0",
+    "supertest": "^7.0.0"
+  },
+  "jest": {
+    "testEnvironment": "node",
+    "testMatch": [
+      "**/tests/**/*.test.js"
+    ],
+    "collectCoverageFrom": [
+      "src/**/*.js",
+      "!src/index.js",
+      "!src/worker.js",
+      "!src/simulate.js",
+      "!src/db/migrate.js"
+    ],
+    "coverageThreshold": {
+      "global": {
+        "lines": 50,
+        "statements": 50,
+        "branches": 40,
+        "functions": 50
+      }
+    },
+    "coverageReporters": [
+      "text",
+      "lcov",
+      "text-summary"
+    ]
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
