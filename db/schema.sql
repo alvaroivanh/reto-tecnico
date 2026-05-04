@@ -246,4 +246,45 @@ DO $$ BEGIN
         FOR EACH ROW EXECUTE FUNCTION trg_set_updated_at();
 EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 
+-- ---------------------------------------------------------------------------
+-- Documentación PostgreSQL (consultable con \d+ <tabla> en psql)
+-- ---------------------------------------------------------------------------
+COMMENT ON TABLE  owners                  IS 'Propietarios de vehículos. Pueden tener múltiples vehículos y configurar reglas.';
+COMMENT ON COLUMN owners.email            IS 'Email único; usado como business key en upserts desde la API.';
+
+COMMENT ON TABLE  vehicles                IS 'Cada vehículo afiliado a CCS (camión, taxi, particular, motocicleta).';
+COMMENT ON COLUMN vehicles.plate          IS 'Placa única; restricción UNIQUE garantiza que no haya duplicados.';
+COMMENT ON COLUMN vehicles.type           IS 'Enum vehicle_type. Determina qué tipo de señales son aplicables.';
+
+COMMENT ON TABLE  vehicle_devices         IS 'Sensores físicos instalados (GPS, cámara, botón de pánico, etc.).';
+COMMENT ON COLUMN vehicle_devices.device_uid IS 'Identificador único del fabricante. UNIQUE para detectar duplicados.';
+COMMENT ON COLUMN vehicle_devices.status  IS 'Estado operativo. Sólo dispositivos ACTIVE deberían enviar señales.';
+
+COMMENT ON TABLE  actions                 IS 'Catálogo de acciones que pueden ejecutarse (NOTIFY_OWNER, ALERT_AUTHORITIES, etc.).';
+COMMENT ON COLUMN actions.code            IS 'Código corto único usado por la API y por reglas para referenciar la acción.';
+COMMENT ON COLUMN actions.config          IS 'Configuración estática (URL del webhook, número de teléfono, etc.).';
+
+COMMENT ON TABLE  rules                   IS 'Reglas declarativas configuradas por el propietario. La condición se evalúa por el motor de reglas en tiempo real.';
+COMMENT ON COLUMN rules.vehicle_id        IS 'NULL = aplica a TODOS los vehículos del propietario. NOT NULL = aplica sólo al vehículo indicado.';
+COMMENT ON COLUMN rules.condition         IS 'Árbol JSONB evaluado por src/services/ruleEngine.js. Operadores: eq, neq, gt, gte, lt, lte, in, nin, exists, and, or, not.';
+COMMENT ON COLUMN rules.severity          IS 'Severidad del evento que se generará al matchear (INFO, WARNING, CRITICAL).';
+COMMENT ON COLUMN rules.priority          IS '1 = máxima prioridad. Usado para ordenar reglas matched antes de ejecutar acciones.';
+
+COMMENT ON TABLE  rule_actions            IS 'Relación N:M entre reglas y acciones, con parámetros propios por asociación.';
+COMMENT ON COLUMN rule_actions.params     IS 'Parámetros JSONB de esta asociación (mensaje, agencia, etc.). Se mergean con actions.config en el executor.';
+
+COMMENT ON TABLE  signals                 IS 'Señales recibidas (alto volumen, ~500/s en pico). Particionada por mes en recorded_at. Persistida por el worker, NO por la API.';
+COMMENT ON COLUMN signals.recorded_at     IS 'Timestamp en que el dispositivo registró la señal. Columna de partición.';
+COMMENT ON COLUMN signals.received_at     IS 'Timestamp en que CCS recibió la señal. La diferencia con recorded_at indica latencia de red del dispositivo.';
+COMMENT ON COLUMN signals.payload         IS 'JSONB con datos específicos del tipo (ej. {"lat":..,"lng":..}, {"pressed":true}, {"celsius":3.4}).';
+
+COMMENT ON TABLE  events                  IS 'Evento detectado por el motor de reglas a partir de una señal. 1 señal puede generar N eventos (uno por regla matched).';
+COMMENT ON COLUMN events.signal_id        IS 'ID de la señal que originó el evento. NO es FK declarada porque signals es particionada (limitación de Postgres).';
+COMMENT ON COLUMN events.signal_recorded_at IS 'Recorded_at de la señal. Junto con signal_id permite localizar la fila exacta en la partición correcta.';
+
+COMMENT ON TABLE  action_executions       IS 'Traza de ejecución de cada acción derivada de un evento. Estado, latencia, respuesta y error.';
+COMMENT ON COLUMN action_executions.status IS 'PENDING → RUNNING → SUCCESS/FAILED. DEAD_LETTER si excede max_retries.';
+COMMENT ON COLUMN action_executions.duration_ms IS 'Tiempo total que tomó ejecutar la acción (efecto secundario). Usado para calcular p95/p99.';
+COMMENT ON COLUMN action_executions.attempts IS 'Número de intentos realizados. Permite implementar reintentos con backoff.';
+
 COMMIT;

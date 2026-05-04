@@ -25,9 +25,10 @@ docker compose up --build
 | Documento | Contenido |
 |---|---|
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Componentes, secuencias y ER (con diagramas Mermaid) |
+| [`docs/DATABASE.md`](docs/DATABASE.md) | Documentación completa de los scripts SQL, columnas, enums, triggers y operaciones |
 | [`docs/TEST_RESULTS.md`](docs/TEST_RESULTS.md) | Resultados reales de las pruebas funcionales y de carga |
 | [`docs/openapi.yaml`](docs/openapi.yaml) | Spec OpenAPI 3.0.3 (Swagger UI servido en `/docs`) |
-| [`db/schema.sql`](db/schema.sql) | Esquema 3FN con particionamiento e índices |
+| [`db/schema.sql`](db/schema.sql) | Esquema 3FN con particionamiento, índices y `COMMENT ON` |
 | [`db/seed.sql`](db/seed.sql) | Datos demo (1 owner + 1 vehículo + regla pánico + 6 acciones) |
 
 ---
